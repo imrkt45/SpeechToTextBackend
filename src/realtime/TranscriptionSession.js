@@ -19,6 +19,7 @@ const MIN_PARTIAL_AUDIO = msToSamples(1500);
 
 const DEVANAGARI_HINT = 'नमस्ते, आज की meeting में हम project के बारे में बात करेंगे।';
 const ARABIC_SCRIPT = /[\u0600-\u06FF]/;
+const AUTO_MODE_LANGUAGES = new Set(['en', 'hi']);
 
 export default class TranscriptionSession {
   constructor(socket) {
@@ -169,8 +170,10 @@ export default class TranscriptionSession {
       retryOnRateLimit: true,
     });
 
-    const hindiInWrongScript = this.language === 'auto' && result.language === 'hi' && ARABIC_SCRIPT.test(result.text);
-    if (!hindiInWrongScript) return result;
+    if (this.language !== 'auto' || !result.text) return result;
+
+    const misdetected = !AUTO_MODE_LANGUAGES.has(result.language) || ARABIC_SCRIPT.test(result.text);
+    if (!misdetected) return result;
 
     return transcribePcm(audio, {
       language: 'hi',
