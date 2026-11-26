@@ -72,6 +72,7 @@ const requestTranscription = async (pcmBuffer, { language, prompt }) => {
   try {
     const response = await fetch(`${config.whisper.url}/v1/audio/transcriptions`, {
       method: 'POST',
+      headers: config.whisper.apiKey ? { 'X-API-Key': config.whisper.apiKey } : undefined,
       body: form,
       signal: controller.signal,
     });
@@ -91,11 +92,12 @@ const requestTranscription = async (pcmBuffer, { language, prompt }) => {
 
 export const transcribePcm = (pcmBuffer, { language = 'auto', prompt } = {}) =>
   enqueue(() => requestTranscription(pcmBuffer, { language, prompt }));
+
 export const checkWhisperHealth = async () => {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3000);
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const response = await fetch(`${config.whisper.url}/docs`, { signal: controller.signal });
+    const response = await fetch(`${config.whisper.url}/health`, { signal: controller.signal });
     return response.ok;
   } catch {
     return false;

@@ -30,6 +30,7 @@ const config = {
     url: (process.env.WHISPER_URL || 'http://localhost:9000').replace(/\/$/, ''),
     timeoutMs: toInt(process.env.WHISPER_TIMEOUT_MS, 60000),
     model: process.env.WHISPER_MODEL || 'base',
+    apiKey: process.env.WHISPER_API_KEY || '',
   },
   realtime: {
     sampleRate: 16000,

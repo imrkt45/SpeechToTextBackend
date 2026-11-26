@@ -1,0 +1,79 @@
+name: speech-to-text
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: stt-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-stt_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      POSTGRES_DB: ${DB_NAME:-stt_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-stt_user} -d ${DB_NAME:-stt_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  whisper:
+    image: onerahmet/openai-whisper-asr-webservice:latest
+    container_name: stt-whisper
+    restart: unless-stopped
+    environment:
+      ASR_ENGINE: faster_whisper
+      ASR_MODEL: ${WHISPER_MODEL:-small}
+      ASR_MODEL_PATH: /data/whisper
+      ASR_BEAM_SIZE: ${WHISPER_BEAM_SIZE:-1}
+      ASR_CPU_THREADS: ${WHISPER_CPU_THREADS:-4}
+    volumes:
+      - whisper_models:/data/whisper
+
+  backend:
+    build: .
+    container_name: stt-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      whisper:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS is required}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-stt_user}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME:-stt_db}
+      WHISPER_URL: http://whisper:9000
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}
+      WHISPER_TIMEOUT_MS: ${WHISPER_TIMEOUT_MS:-60000}
+      PARTIAL_INTERVAL_MS: ${PARTIAL_INTERVAL_MS:-1200}
+      SILENCE_MS: ${SILENCE_MS:-800}
+      MAX_SEGMENT_MS: ${MAX_SEGMENT_MS:-8000}
+      ENERGY_THRESHOLD: ${ENERGY_THRESHOLD:-0.012}
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: stt-caddy
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN is required}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  postgres_data:
+  whisper_models:
+  caddy_data:
+  caddy_config:
