@@ -166,12 +166,17 @@ export default class TranscriptionSession {
     const result = await transcribePcm(audio, {
       language: this.language,
       prompt: this.buildPrompt({ withScriptHint: this.language === 'hi' }),
+      retryOnRateLimit: true,
     });
 
     const hindiInWrongScript = this.language === 'auto' && result.language === 'hi' && ARABIC_SCRIPT.test(result.text);
     if (!hindiInWrongScript) return result;
 
-    return transcribePcm(audio, { language: 'hi', prompt: this.buildPrompt({ withScriptHint: true }) });
+    return transcribePcm(audio, {
+      language: 'hi',
+      prompt: this.buildPrompt({ withScriptHint: true }),
+      retryOnRateLimit: true,
+    });
   }
 
   async emitPartial() {

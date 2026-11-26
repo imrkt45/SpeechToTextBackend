@@ -101,6 +101,8 @@ See `.env.example`. The main ones:
 | `DATABASE_URL`       | overrides the DB_* values if set |
 | `WHISPER_URL`        | `http://localhost:9000` |
 | `WHISPER_MODEL`      | `base`                  |
+| `WHISPER_API_KEY`    | empty (sent as a Bearer token when set) |
+| `WHISPER_HEALTH_PATH`| `/health`               |
 | `SILENCE_MS`         | `800`                   |
 | `MAX_SEGMENT_MS`     | `8000`                  |
 | `ENERGY_THRESHOLD`   | `0.012`                 |

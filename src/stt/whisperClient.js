@@ -43,10 +43,23 @@ const toLanguageCode = (language) => {
   return LANGUAGE_CODES[value] || value;
 };
 
+const MAX_RATE_LIMIT_RETRIES = 2;
+const MAX_RETRY_WAIT_MS = 20000;
+
 let queue = Promise.resolve();
 let activeRequests = 0;
+let rateLimitedUntil = 0;
 
-export const isWhisperBusy = () => activeRequests > 0;
+export const isWhisperBusy = () => activeRequests > 0 || Date.now() < rateLimitedUntil;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const authHeaders = () => (config.whisper.apiKey ? { Authorization: `Bearer ${config.whisper.apiKey}` } : {});
+
+const retryAfterMs = (response) => {
+  const seconds = Number.parseFloat(response.headers.get('retry-after'));
+  return Number.isFinite(seconds) ? Math.ceil(seconds * 1000) : 5000;
+};
 
 const enqueue = (task) => {
   activeRequests += 1;
@@ -57,9 +70,9 @@ const enqueue = (task) => {
   return run;
 };
 
-const requestTranscription = async (pcmBuffer, { language, prompt }) => {
+const postAudio = async (wav, { language, prompt }) => {
   const form = new FormData();
-  form.append('file', new Blob([pcmToWav(pcmBuffer, config.realtime.sampleRate)], { type: 'audio/wav' }), 'audio.wav');
+  form.append('file', new Blob([wav], { type: 'audio/wav' }), 'audio.wav');
   form.append('model', config.whisper.model);
   form.append('response_format', 'verbose_json');
   form.append('temperature', '0');
@@ -72,32 +85,54 @@ const requestTranscription = async (pcmBuffer, { language, prompt }) => {
   try {
     const response = await fetch(`${config.whisper.url}/v1/audio/transcriptions`, {
       method: 'POST',
-      headers: config.whisper.apiKey ? { 'X-API-Key': config.whisper.apiKey } : undefined,
+      headers: authHeaders(),
       body: form,
       signal: controller.signal,
     });
-    if (!response.ok) {
-      const body = await response.text().catch(() => '');
-      throw new Error(`Whisper service responded with ${response.status}: ${body.slice(0, 200)}`);
-    }
-    const result = await response.json();
-    return {
-      text: cleanText(result.text),
-      language: toLanguageCode(result.language),
-    };
+    const body = response.ok ? await response.json() : await response.text().catch(() => '');
+    return { response, body };
   } finally {
     clearTimeout(timer);
   }
 };
 
-export const transcribePcm = (pcmBuffer, { language = 'auto', prompt } = {}) =>
-  enqueue(() => requestTranscription(pcmBuffer, { language, prompt }));
+const requestTranscription = async (pcmBuffer, options) => {
+  const wav = pcmToWav(pcmBuffer, config.realtime.sampleRate);
+
+  for (let attempt = 0; ; attempt += 1) {
+    const { response, body } = await postAudio(wav, options);
+
+    if (response.status === 429) {
+      const waitMs = retryAfterMs(response);
+      rateLimitedUntil = Date.now() + waitMs;
+      const canRetry = options.retryOnRateLimit && attempt < MAX_RATE_LIMIT_RETRIES && waitMs <= MAX_RETRY_WAIT_MS;
+      if (!canRetry) throw new Error('Whisper service rate limit reached');
+      await sleep(waitMs);
+      continue;
+    }
+
+    if (!response.ok) {
+      throw new Error(`Whisper service responded with ${response.status}: ${String(body).slice(0, 200)}`);
+    }
+
+    return {
+      text: cleanText(body.text),
+      language: toLanguageCode(body.language),
+    };
+  }
+};
+
+export const transcribePcm = (pcmBuffer, { language = 'auto', prompt, retryOnRateLimit = false } = {}) =>
+  enqueue(() => requestTranscription(pcmBuffer, { language, prompt, retryOnRateLimit }));
 
 export const checkWhisperHealth = async () => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const response = await fetch(`${config.whisper.url}/health`, { signal: controller.signal });
+    const response = await fetch(`${config.whisper.url}${config.whisper.healthPath}`, {
+      headers: authHeaders(),
+      signal: controller.signal,
+    });
     return response.ok;
   } catch {
     return false;
